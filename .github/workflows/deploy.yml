@@ -1,0 +1,46 @@
+name: Deploy with auto-rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to deploy"
+        default: "v2"
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Save last known good
+        run: |
+          LKG=$(docker inspect -f '{{.Config.Image}}' app 2>/dev/null || echo "app:v1")
+          if [ "$LKG" = "app:${{ inputs.version }}" ]; then LKG="app:v1"; fi
+          echo "LKG=$LKG" >> "$GITHUB_ENV"
+          echo "$(date +%T) last known good: $LKG"
+
+      - name: Deploy new version
+        run: |
+          docker rm -f app 2>/dev/null || true
+          docker run -d --name app -p 8080:8080 app:${{ inputs.version }}
+          echo "$(date +%T) started app:${{ inputs.version }}"
+
+      - name: Health check monitoring
+        timeout-minutes: 3
+        run: ./scripts/monitor.sh
+
+      - name: Rollback to last known good
+        if: failure()
+        run: |
+          echo "$(date +%T) ROLLBACK START -> $LKG"
+          docker rm -f app
+          docker run -d --name app -p 8080:8080 "$LKG"
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8080/health; then
+              echo; echo "$(date +%T) ROLLBACK OK"; break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:8080/health || { echo "$(date +%T) ROLLBACK FAILED"; exit 1; }
+          echo "/fail -> $(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/fail)"
