@@ -28,7 +28,7 @@ jobs:
 
       - name: Health check monitoring
         timeout-minutes: 3
-        run: ./scripts/monitor.sh
+        run: bash ./scripts/monitor.sh
 
       - name: Rollback to last known good
         if: failure()
